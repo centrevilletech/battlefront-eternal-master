@@ -64,3 +64,113 @@ test("a direct server is listed at the address of each family its heartbeats com
   assert.deepEqual(relayed.endpoints, [], "a server that lists no endpoint has none");
   assert.equal((await f.request("/v1/servers/" + s.id, "PUT", { ...entry, endpoints: [{ address: "1.1.1.1", port: 18452, transport: "udp" }] }, "8.8.8.8")).status, 400, "another address still needs proof");
 });
+
+// What a Battlefront II server says, as the game server sends it.
+const second = {
+  ...entry, name: "Mos Eisley Nights", rotation: ["swbf2/tat2:gcw:hunt", "swbf1/nab2:rep:conquest"],
+  query: "?map=swbf2/tat2&side=all&ai=enhanced&seed=1&mode=hunt",
+  battle: { family: "swbf2", map: "swbf2/tat2", mapName: "Tatooine: Mos Eisley", side: "all", era: "gcw", mode: "hunt" },
+  games: ["swbf1", "swbf2"], password: true,
+};
+async function listed(f, value, from = "8.8.8.8") {
+  const r = await f.request("/v1/servers", "POST", value, from);
+  assert.equal(r.status, 201);
+  return r.json();
+}
+// A released client reads each of these as text: a null refuses the whole list.
+const noNull = (value, where = "battle") => {
+  for (const [key, v] of Object.entries(value)) assert.notEqual(v, null, `${where}.${key} is never null`);
+};
+
+test("a 2005 server's battle is listed with its game, its qualified map, its games and its lock", async (t) => {
+  const f = await fixture(t);
+  const s = await listed(f, second);
+  assert.deepEqual(s.battle, second.battle);
+  assert.deepEqual(s.games, ["swbf1", "swbf2"]);
+  assert.equal(s.password, true);
+  assert.equal(s.query, null, "a 2005 query is not one a page loads, and a reader takes null for it");
+  const only = await listed(await fixture(t), { ...second, games: ["swbf2"] });
+  assert.deepEqual(only.games, ["swbf2"]);
+});
+
+test("a 2004 server's listing has none of the second game's keys", async (t) => {
+  const f = await fixture(t);
+  const s = await listed(f, entry);
+  assert.deepEqual(s.battle, entry.battle);
+  for (const key of ["password", "games"]) assert.equal(Object.hasOwn(s, key), false, key);
+  assert.equal(Object.hasOwn(s.battle, "family"), false, "family");
+  const fresh = await listed(await fixture(t), { ...entry, battle: { ...entry.battle, family: "swbf1" }, password: false, games: undefined });
+  assert.equal(Object.hasOwn(fresh.battle, "family"), false, "a 2004 battle never names a family");
+  assert.equal(Object.hasOwn(fresh, "password"), false);
+});
+
+test("the password is written only as true, whatever a server sends", async (t) => {
+  for (const bad of [false, "true", "yes", 1, 0, null, {}, [true], "hunter2"]) {
+    const s = await listed(await fixture(t), { ...entry, password: bad });
+    assert.equal(Object.hasOwn(s, "password"), false, JSON.stringify(bad));
+  }
+  assert.equal((await listed(await fixture(t), { ...entry, password: true })).password, true);
+});
+
+test("the battle's family is exactly swbf2 or absent", async (t) => {
+  for (const bad of ["swbf1", "SWBF2", "swbf3", "", null, true, 2, ["swbf2"], { swbf2: 1 }]) {
+    const s = await listed(await fixture(t), { ...second, battle: { ...second.battle, family: bad } });
+    assert.equal(Object.hasOwn(s.battle, "family"), false, JSON.stringify(bad));
+    assert.equal(s.battle.map, "swbf2/tat2", "the battle stays listed");
+  }
+});
+
+test("the games are one or two distinct known games, else left out", async (t) => {
+  for (const good of [["swbf1"], ["swbf2"], ["swbf1", "swbf2"], ["swbf2", "swbf1"]]) {
+    assert.deepEqual((await listed(await fixture(t), { ...entry, games: good })).games, good, JSON.stringify(good));
+  }
+  for (const bad of [[], ["swbf1", "swbf1"], ["swbf1", "swbf2", "swbf1"], ["swbf3"], ["swbf1", "swbf9"], ["SWBF1"], "swbf1", null, {}, [null], [1], 7]) {
+    const s = await listed(await fixture(t), { ...entry, games: bad });
+    assert.equal(Object.hasOwn(s, "games"), false, JSON.stringify(bad));
+    assert.equal(s.name, entry.name, "the server stays listed");
+  }
+});
+
+test("the battle's map takes the 2005 qualified id and nothing else with a slash", async (t) => {
+  for (const good of ["tat2", "swbf2/tat2", "swbf2/kam1", "SWBF2/Tat2"]) {
+    const s = await listed(await fixture(t), { ...second, battle: { map: good } });
+    assert.deepEqual(s.battle, { map: good }, good);
+  }
+  for (const bad of ["swbf1/nab2", "swbf2/", "swbf2/a/b", "swbf2//tat2", "/tat2", "../etc", "swbf2/../x", "swbf2/" + "a".repeat(65), "a".repeat(65), "", null, 5]) {
+    const s = await listed(await fixture(t), { ...second, battle: { map: bad, mapName: "T", mode: "hunt" } });
+    assert.equal(s.battle, null, JSON.stringify(bad));
+    assert.equal(s.name, second.name, "the server stays listed");
+  }
+});
+
+test("a battle never carries a null: a member that is absent or invalid is left out", async (t) => {
+  for (const [sent, kept] of [
+    [{ map: "swbf2/tat2" }, { map: "swbf2/tat2" }],
+    [{ map: "bes2", mapName: null, side: null, era: null, mode: null }, { map: "bes2" }],
+    [{ map: "bes2", mapName: "bad\u0007", side: "../x", era: "ww1", mode: "a b" }, { map: "bes2" }],
+    [{ map: "bes2", mapName: "x".repeat(61), side: "x".repeat(65), era: 3, mode: {} }, { map: "bes2" }],
+    [{ map: "bes2", mapName: "", side: "", era: "", mode: "" }, { map: "bes2" }],
+    [{ map: "bes2", mapName: "BESPIN: CLOUD CITY", era: "gcw" }, { map: "bes2", mapName: "BESPIN: CLOUD CITY", era: "gcw" }],
+    [{ map: "swbf2/tat2", mode: "hunt", extra: "dropped", mapName: 7 }, { map: "swbf2/tat2", mode: "hunt" }],
+  ]) {
+    const s = await listed(await fixture(t), { ...entry, battle: sent });
+    assert.deepEqual(s.battle, kept, JSON.stringify(sent));
+    noNull(s.battle);
+    assert.equal(s.name, entry.name, "the server stays listed");
+  }
+  for (const [sent, listedAs] of [[null, null], [undefined, null], ["bes2", null], [[], null], [{}, null]]) {
+    const s = await listed(await fixture(t), { ...entry, battle: sent });
+    assert.equal(s.battle, listedAs, JSON.stringify(sent));
+  }
+});
+
+test("everything a released client reads as text is text or left out, for every kind of server", async (t) => {
+  for (const value of [entry, second, { ...entry, battle: { map: "bes2" }, description: null, location: null }]) {
+    const s = await listed(await fixture(t), value);
+    if (s.battle) noNull(s.battle);
+    if (s.password !== undefined) assert.equal(s.password, true);
+    for (const e of s.endpoints) noNull(e, "endpoint");
+    for (const m of s.rotation) assert.equal(typeof m, "string");
+    for (const key of ["id", "name", "content", "simulation", "fingerprint", "relayPolicy"]) assert.equal(typeof s[key], "string", key);
+  }
+});

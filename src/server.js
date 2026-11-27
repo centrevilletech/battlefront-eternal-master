@@ -62,6 +62,23 @@ const slug = (x) => {
     throw fail(400, "invalid name");
   return x;
 };
+// A battle's map: the 2004 game's bare id, or the 2005 game's qualified one.
+const battleMap = (x) => {
+  if (typeof x !== "string" || !/^(swbf2\/)?[a-z0-9_-]{1,64}$/i.test(x))
+    throw fail(400, "invalid name");
+  return x;
+};
+// A released client reads these as text and refuses the whole server list
+// over a null, so a field that is absent or does not check out is left out
+// of the object rather than written as null.
+const leftOut = (check) => optional(check) ?? undefined;
+const GAMES = ["swbf1", "swbf2"];
+// The games the server's playlist needs: one or two distinct known ids.
+const gamesOf = (x) => {
+  if (!Array.isArray(x) || x.length < 1 || x.length > GAMES.length) return undefined;
+  if (!x.every((g) => GAMES.includes(g)) || new Set(x).size !== x.length) return undefined;
+  return [...x];
+};
 // The battle a player's page loads for a server: its own keys only, each
 // checked, since anything else in it could change how the page runs.
 const BATTLE_KEYS = {
@@ -158,16 +175,24 @@ export function listing(value, owner, caller) {
             logo: value.sponsor.logo == null ? null : optional(() => https(value.sponsor.logo)),
           })),
     query: value.query == null ? null : optional(() => battleQuery(value.query)),
+    // Only a 2005 battle names its game; a 2004 battle never has the key.
+    // The map is what identifies a battle (no valid map, no battle); the
+    // other members are each left out when absent or not valid, never null.
     battle:
       value.battle == null
         ? null
-        : optional(() => ({
-            map: slug(value.battle.map),
-            mapName: value.battle.mapName == null ? null : text(value.battle.mapName, 60),
-            side: value.battle.side == null ? null : slug(value.battle.side),
-            era: ["cw", "gcw"].includes(value.battle.era) ? value.battle.era : null,
-            mode: value.battle.mode == null ? null : slug(value.battle.mode),
-          })),
+        : optional(() => {
+            const b = value.battle;
+            const parts = {
+              family: b.family === "swbf2" ? "swbf2" : undefined,
+              map: battleMap(b.map),
+              mapName: leftOut(() => text(b.mapName, 60)),
+              side: leftOut(() => slug(b.side)),
+              era: ["cw", "gcw"].includes(b.era) ? b.era : undefined,
+              mode: leftOut(() => slug(b.mode)),
+            };
+            return Object.fromEntries(Object.entries(parts).filter(([, v]) => v !== undefined));
+          }),
     bots: typeof value.bots === "boolean" ? value.bots : null,
     autoAssignTeams:
       typeof value.autoAssignTeams === "boolean" ? value.autoAssignTeams : null,
@@ -175,6 +200,10 @@ export function listing(value, owner, caller) {
       Number.isSafeInteger(value.uptime) && value.uptime >= 0 && value.uptime <= 3650 * 86400
         ? value.uptime
         : null,
+    // Written only when true: a locked server, never what its password is.
+    ...(value.password === true ? { password: true } : {}),
+    // The games the playlist needs, for a server that says (2005 playlists).
+    ...(gamesOf(value.games) ? { games: gamesOf(value.games) } : {}),
   };
 }
 

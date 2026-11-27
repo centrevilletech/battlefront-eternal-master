@@ -13,6 +13,14 @@ Nginx Proxy Manager on external network `proxy-web`. Set `APP_IMAGE`, a shared
 
 API: `/healthz`, `/v1/info`, `/v1/whoami`, `/v1/servers`, `/v1/servers/:id`,
 `/v1/relay-credentials`, `/v1/signal-ticket`, `/v1/signal`, `/v1/reports`, `/v1/bans`.
+A listing entry carries only the fields `src/server.js` checks. In `battle`, a
+member that is absent or does not check out is left out, never written as null,
+so a client that reads text there never loses the list. A server for the 2005
+game adds `battle.family`
+(`"swbf2"`, absent for the 2004 game) and a qualified `battle.map` such as
+`swbf2/tat2`. Any server may add `games` (one or two of `"swbf1"`, `"swbf2"`:
+the games its playlist needs) and `password` (`true` when joining asks for one,
+never the password). Clients that do not know these keys ignore them.
 Mutation signatures are Ed25519 over method, request target, Unix seconds,
 128-bit nonce, and SHA-256 of the exact body, separated by newlines. See
 `src/auth.js` for the interoperable implementation. Requests expire after 60
