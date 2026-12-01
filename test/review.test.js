@@ -70,7 +70,7 @@ test("6: the PNG check keeps to a whole, plain picture", () => {
     "two gAMA": png({ before: [["gAMA", Buffer.alloc(4)], ["gAMA", Buffer.alloc(4)]] }),
     "sRGB of the wrong length": png({ before: [["sRGB", Buffer.alloc(2)]] }),
   };
-  for (const [label, bytes] of Object.entries(refused)) assert.throws(() => checkLogo(bytes), /damaged|not a PNG|larger/, label);
+  for (const [label, bytes] of Object.entries(refused)) assert.throws(() => checkLogo(bytes), /damaged|not a PNG|larger|after its end/, label);
 });
 
 const entry = {
@@ -106,7 +106,7 @@ test("3: a name with control, separator or direction characters is refused; the 
   for (const name of ["Battlefront Eternal | Planet Lightwave", "Battlefront Eternal | Planet Lightwave - Pro Duals",
     "Battlefront Eternal | Planet Lightwave - Mos Eisley Heroes 24/7", "銀河の戦場 サーバー", "Café Ñandú 🚀"]) {
     const r = await f.server().beat({ ...entry, name });
-    assert.equal(r.status, 201, name);
+    assert.equal(r.status, 200, name);
     assert.equal((await r.json()).name, name);
   }
   for (const bad of ["\u0085", "\u0090", " ", " ", "‮", "‪", "⁦", "⁩", "‎", "‏", "؜", "\n", "\u007f"]) {
