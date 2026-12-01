@@ -82,27 +82,59 @@ const gamesOf = (x) => {
   if (!x.every((g) => GAMES.includes(g)) || new Set(x).size !== x.length) return undefined;
   return [...x];
 };
-// The battle a player's page loads for a server: its own keys only, each
-// checked, since anything else in it could change how the page runs.
+// The battle a player loads for a server: the keys bfeserver writes into a
+// battle query (rust/bfe-server config.rs: query_for_rotation_family,
+// with_friendly_fire, with_ai_settings; local_server.rs: with_match_param),
+// each value checked. A key this directory does not know is left out on its
+// own (a newer server's rule must not cost the whole query); a known key with
+// a bad value, a repeated known key, or a missing or bad map refuses it.
+const whole = (low, high) => (v) => /^\d{1,6}$/.test(v) && Number(v) >= low && Number(v) <= high;
+const word = (re) => (v) => re.test(v);
 const BATTLE_KEYS = {
-  map: /^[a-z0-9_-]{1,64}$/i,
-  side: /^[a-z0-9_-]{1,64}$/i,
-  mission: /^[a-z0-9_-]{1,64}$/i,
-  era: /^(cw|gcw)$/,
-  ai: /^(classic|enhanced|off)$/,
-  seed: /^\d{1,10}$/,
-  match: /^[a-f0-9]{32}$/,
+  // A Battlefront II battle names its map with the game's prefix: swbf2/tat2.
+  map: word(/^(?:swbf2\/)?[a-z0-9_-]{1,64}$/i),
+  side: word(/^[a-z0-9_-]{1,64}$/i),
+  mission: word(/^[a-z0-9_-]{1,64}$/i),
+  era: word(/^(cw|gcw)$/),
+  mode: word(/^[a-z0-9]{1,16}$/),
+  ai: word(/^(classic|enhanced|off)$/),
+  seed: word(/^\d{1,10}$/),
+  match: word(/^[a-f0-9]{32}$/),
+  ff: word(/^[01]$/),
+  padAimAssist: word(/^[01]$/),
+  tier: word(/^(easy|medium|hard)$/),
+  bots: whole(0, 64),
+  time: whole(0, 600),
+  limit: whole(1, 100000),
+  reinf: whole(1, 1000),
+  heroes: whole(0, 1),
+  heroUnlock: whole(0, 1),
+  heroPoints: whole(0, 1000),
+  heroSeconds: whole(0, 3600),
+  heroAssign: whole(0, 2),
+  heroReturn: whole(0, 3600),
 };
+// At most this many pairs are read; a key or value longer than these is refused.
+const QUERY_PAIRS = 48, KEY_CHARS = 32, VALUE_CHARS = 96;
+// The query is kept as the server wrote it (no re-encoding: a client splits
+// it on & and = and reads swbf2/tat2 as written); only its kept pairs remain.
 export function battleQuery(value) {
   if (typeof value !== "string" || value.length > 512 || !value.startsWith("?"))
     throw fail(400, "invalid query");
-  const out = new URLSearchParams();
-  for (const [key, v] of new URLSearchParams(value)) {
-    if (!BATTLE_KEYS[key]?.test(v) || out.has(key)) throw fail(400, "invalid query");
-    out.set(key, v);
+  const raw = value.slice(1).split("&").filter((pair) => pair !== "");
+  if (raw.length > QUERY_PAIRS) throw fail(400, "invalid query");
+  const kept = new Map();
+  for (const pair of raw) {
+    const at = pair.indexOf("=");
+    const key = at < 0 ? pair : pair.slice(0, at);
+    const v = at < 0 ? "" : pair.slice(at + 1);
+    if (key.length > KEY_CHARS || v.length > VALUE_CHARS) throw fail(400, "invalid query");
+    if (!Object.hasOwn(BATTLE_KEYS, key)) continue;
+    if (!BATTLE_KEYS[key](v) || kept.has(key)) throw fail(400, "invalid query");
+    kept.set(key, v);
   }
-  if (!out.has("map")) throw fail(400, "invalid query");
-  return "?" + out;
+  if (!kept.has("map")) throw fail(400, "invalid query");
+  return "?" + [...kept].map(([key, v]) => `${key}=${v}`).join("&");
 }
 export function listing(value, owner, caller) {
   const policy = value.relayPolicy ?? "auto";
