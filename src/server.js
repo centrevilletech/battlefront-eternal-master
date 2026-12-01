@@ -10,6 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { WebSocketServer, WebSocket } from "ws";
 import ipaddr from "ipaddr.js";
 import { authenticate, turnCredentials } from "./auth.js";
+import { checkLogo, LOGO_MAX_BYTES } from "./png.js";
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const text = (x, n = 80) => {
@@ -172,7 +173,11 @@ export function listing(value, owner, caller) {
         : optional(() => ({
             name: text(value.sponsor.name, 60),
             url: value.sponsor.url == null ? null : optional(() => https(value.sponsor.url)),
-            logo: value.sponsor.logo == null ? null : optional(() => https(value.sponsor.logo)),
+            // A logo is never an address of the operator's: players' clients
+            // would fetch it from a host this directory does not run. A
+            // sponsored server's logo is carried as `logo` (its hash) instead,
+            // served from here (see /v1/logos).
+            logo: null,
           })),
     query: value.query == null ? null : optional(() => battleQuery(value.query)),
     // Only a 2005 battle names its game; a 2004 battle never has the key.
@@ -224,14 +229,26 @@ export function createMaster(options = {}) {
     maxServers = options.maxServers ?? 2000;
   const db = new DatabaseSync(options.database ?? ":memory:");
   db.exec(
-    `PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY, reporter TEXT NOT NULL, target TEXT NOT NULL, reason TEXT NOT NULL, created INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS bans(player TEXT PRIMARY KEY, reason TEXT NOT NULL, expires INTEGER NOT NULL);`,
+    `PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY, reporter TEXT NOT NULL, target TEXT NOT NULL, reason TEXT NOT NULL, created INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS bans(player TEXT PRIMARY KEY, reason TEXT NOT NULL, expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS sponsors(server TEXT PRIMARY KEY, logo TEXT, note TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL);`,
   );
   const servers = new Map(),
     nonces = new Map(),
     rates = new Map(),
     tickets = new Map(),
     sockets = new Map(),
-    readiness = new Map();
+    readiness = new Map(),
+    // Sponsored servers' logos by SHA-256: only ever bytes that passed checkLogo.
+    logos = new Map(),
+    maxLogos = options.maxLogos ?? 64;
+  // The directory decides which servers are sponsored (src/admin.js sponsor):
+  // a server's own announcement of a logo shows nothing without that. A
+  // sponsorship may pin one logo by its hash.
+  const sponsorOf = (id) => db.prepare("SELECT logo FROM sponsors WHERE server=?").get(id);
+  const logoAllowed = (id, hash) => {
+    if (!hash) return false;
+    const row = sponsorOf(id);
+    return !!row && (!row.logo || row.logo === hash);
+  };
   const noticeVersion = options.noticeVersion ?? "2026-10-11";
   const trusted = new Set((options.trustedProxies ?? []).map(address));
   const signingKey = options.signingKey
@@ -250,6 +267,9 @@ export function createMaster(options = {}) {
   function sweep() {
     const t = now();
     for (const [id, s] of servers) if (s.expires <= t) servers.delete(id);
+    // A logo no listed server announces any more is dropped.
+    const announced = new Set([...servers.values()].map((s) => s.logo));
+    for (const hash of logos.keys()) if (!announced.has(hash)) logos.delete(hash);
     for (const m of [nonces, tickets, rates, readiness])
       for (const [k, v] of m)
         if ((typeof v === "number" ? v : v.expires) <= t) m.delete(k);
@@ -295,12 +315,12 @@ export function createMaster(options = {}) {
     });
     res.end(body);
   }
-  async function body(req) {
+  async function body(req, max = 32768) {
     const chunks = [];
     let size = 0;
     for await (const part of req) {
       size += part.length;
-      if (size > 32768) throw fail(413, "request too large");
+      if (size > max) throw fail(413, "request too large");
       chunks.push(part);
     }
     return Buffer.concat(chunks).toString("utf8");
@@ -385,6 +405,29 @@ export function createMaster(options = {}) {
         if (!s) throw fail(404, "server not found");
         return send(res, 200, s.listing);
       }
+      // A sponsored server's logo, for players' clients: the exact bytes the
+      // server uploaded and checkLogo passed, while a listed sponsored server
+      // shows it. Players fetch logos from here only, never from a server's host.
+      const logoPath = path.match(/^\/v1\/logos\/([a-f0-9]{64})$/);
+      if (req.method === "GET" && logoPath) {
+        consent(req);
+        sweep();
+        const hash = logoPath[1];
+        const shown = [...servers.values()].some((s) => s.listing.logo === hash);
+        const bytes = shown && logos.get(hash);
+        if (!bytes) throw fail(404, "logo not found");
+        res.writeHead(200, {
+          "content-type": "image/png",
+          "content-length": bytes.length,
+          "cache-control": "public, max-age=86400, immutable",
+          etag: `"${hash}"`,
+          "x-content-type-options": "nosniff",
+          "content-security-policy": "default-src 'none'",
+          "access-control-allow-origin": "*",
+        });
+        res.end(bytes);
+        return;
+      }
       if (req.method === "GET" && path === "/v1/bans") {
         consent(req);
         if (!signingKey) throw fail(503, "ban signing unavailable");
@@ -408,7 +451,9 @@ export function createMaster(options = {}) {
       if (!["POST", "PUT", "DELETE"].includes(req.method))
         throw fail(404, "not found");
       consent(req);
-      const raw = await body(req),
+      const logoUpload = req.method === "PUT" && path.match(/^\/v1\/servers\/([a-f0-9]{64})\/logo$/);
+      // A logo upload is the PNG in base64 in a JSON object; every other request stays small.
+      const raw = await body(req, logoUpload ? Math.ceil((LOGO_MAX_BYTES * 4) / 3) + 1024 : 32768),
         auth = owner(req, raw);
       limit(`key:${auth.id}`, 120);
       let data = {};
@@ -433,8 +478,32 @@ export function createMaster(options = {}) {
         const item = listing(data, auth, ip);
         const { endpoints, seen } = mergeEndpoints(item, servers.get(auth.id)?.seen, now());
         item.endpoints = endpoints;
-        servers.set(auth.id, { listing: item, ip, expires: now() + ttl, seen });
-        return send(res, match ? 200 : 201, item);
+        // The logo the server announces (its PNG's SHA-256): listed only for a
+        // server this directory sponsors, once the bytes are here and checked.
+        const logo = typeof data.logo === "string" && /^[a-f0-9]{64}$/.test(data.logo) ? data.logo : null;
+        const allowed = logoAllowed(auth.id, logo);
+        if (allowed && logos.has(logo)) item.logo = logo;
+        servers.set(auth.id, { listing: item, ip, expires: now() + ttl, seen, logo: allowed ? logo : null });
+        // Asks the server for the bytes when it may show a logo not held yet;
+        // older servers ignore the key, and the listing never carries it.
+        return send(res, match ? 200 : 201, allowed && !logos.has(logo) ? { ...item, logoWanted: true } : item);
+      }
+      if (logoUpload) {
+        if (logoUpload[1] !== auth.id) throw fail(403, "not your server");
+        const listed = servers.get(auth.id);
+        if (!listed || listed.expires <= now()) throw fail(404, "register the server first");
+        if (!listed.logo) throw fail(403, "logo not shown: this server is not sponsored here, or its logo is not the approved one");
+        limit(`logo:${auth.id}`, 4);
+        if (typeof data.png !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(data.png)) throw fail(400, "logo is not a PNG");
+        const bytes = Buffer.from(data.png, "base64");
+        if (bytes.length > LOGO_MAX_BYTES) throw fail(400, "logo larger than 256 KB");
+        if (createHash("sha256").update(bytes).digest("hex") !== listed.logo)
+          throw fail(400, "logo does not match the one announced");
+        checkLogo(bytes);
+        if (!logos.has(listed.logo) && logos.size >= maxLogos) throw fail(503, "logo storage full");
+        logos.set(listed.logo, bytes);
+        listed.listing.logo = listed.logo;
+        return send(res, 200, { ok: true, logo: listed.logo });
       }
       if (match && req.method === "DELETE") {
         if (match[1] !== auth.id) throw fail(403, "not your server");
@@ -609,6 +678,7 @@ export function createMaster(options = {}) {
     server,
     db,
     servers,
+    logos,
     sweep,
     async close() {
       clearInterval(cleaner);

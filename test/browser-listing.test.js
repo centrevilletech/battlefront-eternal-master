@@ -36,7 +36,9 @@ test("the listing carries what the server browser shows, and leaves out what doe
   const r = await f.request("/v1/servers", "POST", entry, "8.8.8.8");
   assert.equal(r.status, 201);
   const s = await r.json();
-  for (const key of ["description", "sponsor", "location", "query", "battle", "bots", "autoAssignTeams", "uptime"]) assert.deepEqual(s[key], entry[key], key);
+  for (const key of ["description", "location", "query", "battle", "bots", "autoAssignTeams", "uptime"]) assert.deepEqual(s[key], entry[key], key);
+  // The sponsor's name and site as sent; its logo address never (a sponsored server's logo is served by the directory).
+  assert.deepEqual(s.sponsor, { ...entry.sponsor, logo: null });
   const odd = await (await f.request("/v1/servers/" + s.id, "PUT", { ...entry, description: "bad\u0007", sponsor: { name: "S", url: "http://insecure.example/", logo: "javascript:alert(1)" },
     query: "?map=bes2&side=rep&noreload=1", battle: { map: "../etc" }, bots: "yes", uptime: -1 }, "8.8.8.8")).json();
   assert.deepEqual([odd.description, odd.sponsor, odd.query, odd.battle, odd.bots, odd.uptime], [null, { name: "S", url: null, logo: null }, null, null, null, null], "dropped, never refused");
