@@ -18,7 +18,9 @@ const text = (x, n = 80) => {
     typeof x !== "string" ||
     !x.length ||
     x.length > n ||
-    /[\x00-\x1f\x7f]/.test(x)
+    // C0 and C1 controls, line and paragraph separators and the characters that turn text
+    // direction: a name drawn with them breaks the browser's rows or reads as something else.
+    /[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/.test(x)
   )
     throw fail(400, "invalid text");
   return x;
