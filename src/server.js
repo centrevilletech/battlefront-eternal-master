@@ -525,6 +525,8 @@ export function createMaster(options = {}) {
         if (createHash("sha256").update(bytes).digest("hex") !== listed.logo)
           throw fail(400, "logo does not match the one announced");
         checkLogo(bytes);
+        // Logos of servers gone from the list or no longer sponsored do not take room.
+        sweep();
         if (!logos.has(listed.logo) && logos.size >= maxLogos) throw fail(503, "logo storage full");
         logos.set(listed.logo, bytes);
         listed.listing.logo = listed.logo;
