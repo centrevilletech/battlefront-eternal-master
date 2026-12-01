@@ -92,7 +92,8 @@ const whole = (low, high) => (v) => /^\d{1,6}$/.test(v) && Number(v) >= low && N
 const word = (re) => (v) => re.test(v);
 const BATTLE_KEYS = {
   // A Battlefront II battle names its map with the game's prefix: swbf2/tat2.
-  map: word(/^(?:swbf2\/)?[a-z0-9_-]{1,64}$/i),
+  // The prefix is lower case only: clients read no other spelling as the second game.
+  map: word(/^(?:swbf2\/)?[A-Za-z0-9_-]{1,64}$/),
   side: word(/^[a-z0-9_-]{1,64}$/i),
   mission: word(/^[a-z0-9_-]{1,64}$/i),
   era: word(/^(cw|gcw)$/),
