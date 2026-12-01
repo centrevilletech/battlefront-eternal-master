@@ -28,6 +28,11 @@ game adds `battle.family`
 `swbf2/tat2`. Any server may add `games` (one or two of `"swbf1"`, `"swbf2"`:
 the games its playlist needs) and `password` (`true` when joining asks for one,
 never the password). Clients that do not know these keys ignore them.
+A listing's `query` keeps the keys bfeserver writes into a battle query for
+either game (a Battlefront II map as `swbf2/<map>`, its `mode`, the operator's
+rules such as `ff`, `tier`, `bots` and the mode and hero limits), each value
+checked and kept as written; a key the directory does not know is left out on
+its own, while a bad value, a repeated key or a missing map drops the query.
 A listing's `sponsor` keeps the name and `https:` site a server sends; its
 `logo` is always null, so no player's client fetches a picture from a host
 this service does not run.
