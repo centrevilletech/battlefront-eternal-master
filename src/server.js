@@ -114,6 +114,9 @@ const BATTLE_KEYS = {
   heroSeconds: whole(0, 3600),
   heroAssign: whole(0, 2),
   heroReturn: whole(0, 3600),
+  // The host's spawn rules: spawn protection seconds (sp=1..10), a Battlefront II battle's spawn wave (wave=0..30).
+  sp: whole(0, 10),
+  wave: whole(0, 30),
 };
 // At most this many pairs are read; a key or value longer than these is refused.
 const QUERY_PAIRS = 48, KEY_CHARS = 32, VALUE_CHARS = 96;
@@ -244,6 +247,13 @@ export function listing(value, owner, caller) {
     ...(value.password === true ? { password: true } : {}),
     // The games the playlist needs, for a server that says (2005 playlists).
     ...(gamesOf(value.games) ? { games: gamesOf(value.games) } : {}),
+    // The host's rules, for GAME INFO, each only when the server says it and it checks out:
+    // team damage on or off, spawn protection seconds (0 to 10), a Battlefront II spawn wave (0 to 30).
+    ...(typeof value.friendlyFire === "boolean" ? { friendlyFire: value.friendlyFire } : {}),
+    ...(Number.isInteger(value.spawnProtection) && value.spawnProtection >= 0 && value.spawnProtection <= 10
+      ? { spawnProtection: value.spawnProtection } : {}),
+    ...(Number.isInteger(value.spawnWave) && value.spawnWave >= 0 && value.spawnWave <= 30
+      ? { spawnWave: value.spawnWave } : {}),
   };
 }
 

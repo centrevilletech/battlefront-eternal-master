@@ -33,6 +33,11 @@ either game (a Battlefront II map as `swbf2/<map>`, its `mode`, the operator's
 rules such as `ff`, `tier`, `bots` and the mode and hero limits), each value
 checked and kept as written; a key the directory does not know is left out on
 its own, while a bad value, a repeated key or a missing map drops the query.
+The host's rules also come as `friendlyFire` (team damage on or off),
+`spawnProtection` (0 to 10 seconds a player's soldier takes no damage after it
+enters) and `spawnWave` (0 to 30 seconds between a Battlefront II battle's
+spawn waves), each listed only when sent and valid; a battle query may carry
+them as `ff`, `sp` and `wave`.
 A listing's `sponsor` keeps the name and `https:` site a server sends; its
 `logo` is always null, so no player's client fetches a picture from a host
 this service does not run.

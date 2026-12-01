@@ -13,7 +13,7 @@ const entry = {
   location: "Alabama, US",
   query: "?map=bes2&side=rep&ai=off&seed=1&match=" + "a".repeat(32),
   battle: { map: "bes2", mapName: "BESPIN: CLOUD CITY", side: "rep", era: "cw", mode: "conquest" },
-  bots: false, autoAssignTeams: true, uptime: 3600,
+  bots: false, autoAssignTeams: true, friendlyFire: false, spawnProtection: 5, spawnWave: 5, uptime: 3600,
 };
 
 // A master behind a trusted proxy, so each request can come from the
@@ -36,11 +36,12 @@ test("the listing carries what the server browser shows, and leaves out what doe
   const r = await f.request("/v1/servers", "POST", entry, "8.8.8.8");
   assert.equal(r.status, 201);
   const s = await r.json();
-  for (const key of ["description", "location", "query", "battle", "bots", "autoAssignTeams", "uptime"]) assert.deepEqual(s[key], entry[key], key);
+  for (const key of ["description", "location", "query", "battle", "bots", "autoAssignTeams", "friendlyFire", "spawnProtection", "spawnWave", "uptime"]) assert.deepEqual(s[key], entry[key], key);
   // The sponsor's name and site as sent; its logo address never (a sponsored server's logo is served by the directory).
   assert.deepEqual(s.sponsor, { ...entry.sponsor, logo: null });
   const odd = await (await f.request("/v1/servers/" + s.id, "PUT", { ...entry, description: "bad\u0007", sponsor: { name: "S", url: "http://insecure.example/", logo: "javascript:alert(1)" },
-    query: "?map=bes2&side=rep&ai=expert", battle: { map: "../etc" }, bots: "yes", uptime: -1 }, "8.8.8.8")).json();
+    query: "?map=bes2&side=rep&ai=expert", battle: { map: "../etc" }, bots: "yes", uptime: -1, friendlyFire: "no", spawnProtection: 11, spawnWave: 5.5 }, "8.8.8.8")).json();
+  assert.deepEqual([odd.friendlyFire, odd.spawnProtection, odd.spawnWave], [undefined, undefined, undefined], "unusable rules are left out");
   assert.deepEqual([odd.description, odd.sponsor, odd.query, odd.battle, odd.bots, odd.uptime], [null, { name: "S", url: null, logo: null }, null, null, null, null], "dropped, never refused");
   assert.equal(odd.name, entry.name, "the server stays listed");
 });
@@ -48,8 +49,7 @@ test("the listing carries what the server browser shows, and leaves out what doe
 // Battle queries exactly as bfeserver lists them, printed by its own listing code
 // (rust/bfe-server local_server.rs, test listed_query_capture, run 1 Dec 2026):
 // the rotation entry's query, the operator's rules, the match token, the /info query.
-// `sp` and `wave` are rules this directory does not know yet: they show that an
-// unknown key is left out on its own and the rest of the query is kept.
+// Every key in them is known here, spawn protection (sp) and spawn wave (wave) included.
 const LISTED = {
   "2004-default": "?map=nab2&side=rep&ai=classic&seed=1&match=76782c22deae89cf4234cec78169e1a5",
   "2004-all-rules": "?map=bes2&side=imp&ai=classic&seed=1&ff=0&padAimAssist=1&sp=5&tier=hard&bots=8&match=739c15ee3fbf0f088454295ff627baad",
@@ -58,14 +58,13 @@ const LISTED = {
   "2005-hunt": "?map=swbf2/geo1&side=rep&ai=off&seed=1&mode=hunt&wave=0&time=5&limit=40&match=d7241110b4a47311f38ca021442b1124",
   "2005-eli-default": "?map=swbf2/tat2&side=all&ai=classic&seed=1&mode=eli&match=147ae76bc906d50263da3f1ec3ab0781",
 };
-const without = (query, ...keys) => "?" + query.slice(1).split("&").filter((p) => !keys.includes(p.split("=")[0])).join("&");
 
 test("a battle query as bfeserver lists it is kept for both games, an unknown key left out on its own", () => {
   assert.equal(battleQuery(LISTED["2004-default"]), LISTED["2004-default"]);
-  assert.equal(battleQuery(LISTED["2004-all-rules"]), without(LISTED["2004-all-rules"], "sp"));
-  assert.equal(battleQuery(LISTED["2005-con-all-rules"]), without(LISTED["2005-con-all-rules"], "sp", "wave"));
+  assert.equal(battleQuery(LISTED["2004-all-rules"]), LISTED["2004-all-rules"]);
+  assert.equal(battleQuery(LISTED["2005-con-all-rules"]), LISTED["2005-con-all-rules"]);
   assert.equal(battleQuery(LISTED["2005-ass"]), LISTED["2005-ass"]);
-  assert.equal(battleQuery(LISTED["2005-hunt"]), without(LISTED["2005-hunt"], "wave"));
+  assert.equal(battleQuery(LISTED["2005-hunt"]), LISTED["2005-hunt"]);
   assert.equal(battleQuery(LISTED["2005-eli-default"]), LISTED["2005-eli-default"]);
   // Kept as written: the map's slash is not re-encoded.
   assert.match(battleQuery(LISTED["2005-ass"]), /map=swbf2\/spa6&/);
@@ -84,6 +83,7 @@ test("a battle query still refuses a bad map, a bad value on a known key, a repe
     base + "&time=601", base + "&reinf=1001", base + "&heroSeconds=3601", base + "&ff=2", base + "&seed=12345678901",
     base + "&match=" + "g".repeat(32), base + "&bots=1e2", base + "&bots=-1", base + "&mode=con!",
     base + "&mode=" + "a".repeat(33), base + "&mode=CON",
+    base + "&sp=11", base + "&wave=31", base + "&wave=1.5",
     "?map=bes2&" + "k".repeat(33) + "=1", "?map=bes2&x=" + "v".repeat(97), // a key or a value too long
     "?map=bes2" + "&x=1".repeat(48), // too many pairs
     "?map=bes2&side=" + "r".repeat(509), // the whole query too long
