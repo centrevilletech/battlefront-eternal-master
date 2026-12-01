@@ -36,13 +36,18 @@ here; the server then sends `PUT /v1/servers/:id/logo` with `{"png":
 "<base64>"}` (signed like any mutation, up to about 350 KB of JSON). The
 directory keeps only a whole, well-formed PNG of at most 256 KB and 1024x512
 pixels (`src/png.js`: chunk checksums, nothing after its end, the image data
-inflating to exactly the size its header gives), in memory: after a restart
+inflating to exactly the size its header gives, a palette only where one
+belongs, and no chunks but tRNS, bKGD, sRGB, gAMA, cHRM, pHYs, tIME and a few
+short tEXt), in memory: after a restart
 servers send it again when asked. The listing then carries `logo` (the hash),
 and `GET /v1/logos/:sha256` (with the notice header) serves the exact bytes
-as `image/png` while a listed sponsored server shows them. An unsponsored
+as `image/png` (cached privately for five minutes) while a listed sponsored
+server shows them. An unsponsored
 server's announcement shows nothing and its upload is refused. Unsponsoring
-takes the logo away from the server's next heartbeat. Clients that do not know
-`logo` ignore it.
+takes the logo off the list and stops serving it at once. Clients that do not know
+`logo` ignore it. Listed text never holds control characters, line or paragraph
+separators or direction controls: a name with one is refused, an optional
+field with one is left out.
 Mutation signatures are Ed25519 over method, request target, Unix seconds,
 128-bit nonce, and SHA-256 of the exact body, separated by newlines. See
 `src/auth.js` for the interoperable implementation. Requests expire after 60
