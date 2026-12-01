@@ -1,9 +1,15 @@
 # Battlefront Eternal master
 
-GPL-3.0-only directory and signaling service. Runs under Node 22.13+ or Docker.
-No game data, match simulation, mandatory third-party identity, or software updates
-come from this service. The protocol is pre-release; clients must explicitly
-acknowledge the current `/v1/info` notice before online requests.
+The GPL-3.0-only server browser directory, connection signaling, relay
+credential and optional global-ban feed service for
+[Battlefront Eternal](https://github.com/centrevilletech/battlefront-eternal)
+(<https://battlefronteternal.com>). It lists and connects dedicated and
+player-hosted servers for both *Star Wars: Battlefront* (2004) and *Star Wars:
+Battlefront II* (2005), including mixed playlists of both games.
+
+Runs under Node 22.13+ or Docker. No game data, match simulation, mandatory
+third-party identity, or software updates come from this service. Clients must
+explicitly acknowledge the current `/v1/info` notice before online requests.
 
 Run `npm ci && npm test`, then `npm start`. Default listener: port 8080.
 Persist `DATA_DIR` (default `data`) for the signing key, reports and ban database.
