@@ -12,6 +12,7 @@ Nginx Proxy Manager on external network `proxy-web`. Set `APP_IMAGE`, a shared
 `TURN_SECRET`, and the exact proxy container address in `TRUSTED_PROXIES`.
 
 API: `/healthz`, `/v1/info`, `/v1/whoami`, `/v1/servers`, `/v1/servers/:id`,
+`/v1/servers/:id/logo`, `/v1/logos/:sha256`,
 `/v1/relay-credentials`, `/v1/signal-ticket`, `/v1/signal`, `/v1/reports`, `/v1/bans`.
 A listing entry carries only the fields `src/server.js` checks. In `battle`, a
 member that is absent or does not check out is left out, never written as null,
@@ -21,6 +22,27 @@ game adds `battle.family`
 `swbf2/tat2`. Any server may add `games` (one or two of `"swbf1"`, `"swbf2"`:
 the games its playlist needs) and `password` (`true` when joining asks for one,
 never the password). Clients that do not know these keys ignore them.
+A listing's `sponsor` keeps the name and `https:` site a server sends; its
+`logo` is always null, so no player's client fetches a picture from a host
+this service does not run.
+
+Sponsor logos: the directory, not the server operator, decides which servers
+are sponsored (`node src/admin.js sponsor SERVER_ID [--logo SHA256] [NOTE]`,
+`unsponsor SERVER_ID`, `sponsors`; the server ID is the 64-character hex ID in
+`/v1/servers`). A server announces its logo as `logo`, the lowercase SHA-256
+of its PNG. For a sponsored server (and, with `--logo`, only that exact
+picture) the heartbeat's reply adds `logoWanted: true` until the bytes are
+here; the server then sends `PUT /v1/servers/:id/logo` with `{"png":
+"<base64>"}` (signed like any mutation, up to about 350 KB of JSON). The
+directory keeps only a whole, well-formed PNG of at most 256 KB and 1024x512
+pixels (`src/png.js`: chunk checksums, nothing after its end, the image data
+inflating to exactly the size its header gives), in memory: after a restart
+servers send it again when asked. The listing then carries `logo` (the hash),
+and `GET /v1/logos/:sha256` (with the notice header) serves the exact bytes
+as `image/png` while a listed sponsored server shows them. An unsponsored
+server's announcement shows nothing and its upload is refused. Unsponsoring
+takes the logo away from the server's next heartbeat. Clients that do not know
+`logo` ignore it.
 Mutation signatures are Ed25519 over method, request target, Unix seconds,
 128-bit nonce, and SHA-256 of the exact body, separated by newlines. See
 `src/auth.js` for the interoperable implementation. Requests expire after 60
@@ -36,7 +58,7 @@ Reports expire after 30 days. Ban policy belongs to the game server; the master
 does not deny relay admission merely because a player appears in the ban feed.
 
 Outstanding release gates: signed reachability probes,
-sponsor approval, operational privacy review, and complete game/client integration.
+operational privacy review, and complete game/client integration.
 The service's tests do not establish a finished multiplayer game.
 
 Moderation runs locally with `node src/admin.js reports`, `ban KEY_ID HOURS
