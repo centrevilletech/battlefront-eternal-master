@@ -9,7 +9,7 @@ import {
 import { DatabaseSync } from "node:sqlite";
 import { WebSocketServer, WebSocket } from "ws";
 import ipaddr from "ipaddr.js";
-import { authenticate, turnCredentials } from "./auth.js";
+import { authenticate, keyId, turnCredentials } from "./auth.js";
 import { checkLogo, LOGO_MAX_BYTES } from "./png.js";
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -453,6 +453,20 @@ export function createMaster(options = {}) {
       consent(req);
       const logoUpload = req.method === "PUT" && path.match(/^\/v1\/servers\/([a-f0-9]{64})\/logo$/);
       // A logo upload is the PNG in base64 in a JSON object; every other request stays small.
+      if (logoUpload) {
+        // The large body is read only for the one server that may send it: listed, sponsored,
+        // its announced logo not held yet, named by the key in the request, and a few times a
+        // minute from one address. Everything else is turned away before a byte is kept.
+        const wanted = servers.get(logoUpload[1]),
+          key = req.headers["x-bfe-key"];
+        if (typeof key !== "string" || key.length !== 60 || keyId(key) !== logoUpload[1])
+          throw fail(403, "not your server");
+        if (!wanted || wanted.expires <= now()) throw fail(404, "register the server first");
+        if (!wanted.logo || !logoAllowed(logoUpload[1], wanted.logo))
+          throw fail(403, "logo not shown: this server is not sponsored here, or its logo is not the approved one");
+        if (logos.has(wanted.logo)) return send(res, 200, { ok: true, logo: wanted.logo });
+        limit(`logo-ip:${bucketAddress(ip)}`, 6);
+      }
       const raw = await body(req, logoUpload ? Math.ceil((LOGO_MAX_BYTES * 4) / 3) + 1024 : 32768),
         auth = owner(req, raw);
       limit(`key:${auth.id}`, 120);
@@ -492,7 +506,7 @@ export function createMaster(options = {}) {
         if (logoUpload[1] !== auth.id) throw fail(403, "not your server");
         const listed = servers.get(auth.id);
         if (!listed || listed.expires <= now()) throw fail(404, "register the server first");
-        if (!listed.logo) throw fail(403, "logo not shown: this server is not sponsored here, or its logo is not the approved one");
+        if (!listed.logo || !logoAllowed(auth.id, listed.logo)) throw fail(403, "logo not shown: this server is not sponsored here, or its logo is not the approved one");
         limit(`logo:${auth.id}`, 4);
         if (typeof data.png !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(data.png)) throw fail(400, "logo is not a PNG");
         const bytes = Buffer.from(data.png, "base64");
