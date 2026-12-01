@@ -69,6 +69,8 @@ test("a battle query as bfeserver lists it is kept for both games, an unknown ke
   assert.equal(battleQuery(LISTED["2005-eli-default"]), LISTED["2005-eli-default"]);
   // Kept as written: the map's slash is not re-encoded.
   assert.match(battleQuery(LISTED["2005-ass"]), /map=swbf2\/spa6&/);
+  // Mode tokens follow bfe-family's rule: 1 to 32 of a-z, 0-9 and underscore.
+  assert.equal(battleQuery("?map=swbf2/tat2&side=all&mode=1flag_alt"), "?map=swbf2/tat2&side=all&mode=1flag_alt");
   // A future key, repeated or not, never costs the query.
   assert.equal(battleQuery("?map=bes2&future=1&future=2&side=rep"), "?map=bes2&side=rep");
 });
@@ -81,6 +83,7 @@ test("a battle query still refuses a bad map, a bad value on a known key, a repe
     base + "&bots=65", base + "&tier=insane", base + "&heroAssign=3", base + "&heroes=2", base + "&limit=0",
     base + "&time=601", base + "&reinf=1001", base + "&heroSeconds=3601", base + "&ff=2", base + "&seed=12345678901",
     base + "&match=" + "g".repeat(32), base + "&bots=1e2", base + "&bots=-1", base + "&mode=con!",
+    base + "&mode=" + "a".repeat(33), base + "&mode=CON",
     "?map=bes2&" + "k".repeat(33) + "=1", "?map=bes2&x=" + "v".repeat(97), // a key or a value too long
     "?map=bes2" + "&x=1".repeat(48), // too many pairs
     "?map=bes2&side=" + "r".repeat(509), // the whole query too long

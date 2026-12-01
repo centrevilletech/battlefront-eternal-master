@@ -96,7 +96,7 @@ const BATTLE_KEYS = {
   side: word(/^[a-z0-9_-]{1,64}$/i),
   mission: word(/^[a-z0-9_-]{1,64}$/i),
   era: word(/^(cw|gcw)$/),
-  mode: word(/^[a-z0-9]{1,16}$/),
+  mode: word(/^[a-z0-9_]{1,32}$/),
   ai: word(/^(classic|enhanced|off)$/),
   seed: word(/^\d{1,10}$/),
   match: word(/^[a-f0-9]{32}$/),
