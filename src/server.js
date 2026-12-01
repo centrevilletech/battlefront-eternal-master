@@ -269,6 +269,13 @@ export function createMaster(options = {}) {
   function sweep() {
     const t = now();
     for (const [id, s] of servers) if (s.expires <= t) servers.delete(id);
+    // A sponsorship taken away (or pinned to another logo) takes the logo away at once,
+    // without waiting for the server's next heartbeat.
+    for (const [id, s] of servers)
+      if (s.logo && !logoAllowed(id, s.logo)) {
+        s.logo = null;
+        delete s.listing.logo;
+      }
     // A logo no listed server announces any more is dropped.
     const announced = new Set([...servers.values()].map((s) => s.logo));
     for (const hash of logos.keys()) if (!announced.has(hash)) logos.delete(hash);
@@ -421,7 +428,9 @@ export function createMaster(options = {}) {
         res.writeHead(200, {
           "content-type": "image/png",
           "content-length": bytes.length,
-          "cache-control": "public, max-age=86400, immutable",
+          // Briefly and privately: a logo taken away is gone from caches within minutes.
+          "cache-control": "private, max-age=300",
+          vary: "x-bfe-notice",
           etag: `"${hash}"`,
           "x-content-type-options": "nosniff",
           "content-security-policy": "default-src 'none'",
