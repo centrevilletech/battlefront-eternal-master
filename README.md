@@ -82,8 +82,12 @@ Outstanding release gates: signed reachability probes,
 operational privacy review, and complete game/client integration.
 The service's tests do not establish a finished multiplayer game.
 
-Moderation runs locally with `node src/admin.js reports`, `ban KEY_ID HOURS
-REASON`, or `unban KEY_ID`, using the same `DATA_DIR`. No HTTP admin API exists.
+See [Moderation](MODERATION.md) for the signed review dashboard at
+`/moderation`, server enrollment, optional verified accounts, appeals and
+scoped ban feeds. The directory starts with no moderator or enrolled server
+grants. Only the host CLI can change those roles. Existing `node src/admin.js
+reports`, `ban KEY_ID HOURS REASON` and `unban KEY_ID` commands continue to use
+the service's `DATA_DIR`.
 Back up the SQLite database with SQLite's backup API or stop the master briefly
 before copying its data volume; copying a live database without its WAL is unsafe.
 
