@@ -1,8 +1,11 @@
 import http from "node:http";
+import { dashboard, globalBans, moderation } from "./moderation/routes.js";
+import { install, prune } from "./moderation/store.js";
+import { advertised } from "./moderation/policy.js";
+import { accountNotice } from "./moderation/account.js";
 import {
   randomBytes,
   createHash,
-  sign,
   createPrivateKey,
   createPublicKey,
 } from "node:crypto";
@@ -276,6 +279,7 @@ export function createMaster(options = {}) {
   db.exec(
     `PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY, reporter TEXT NOT NULL, target TEXT NOT NULL, reason TEXT NOT NULL, created INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS bans(player TEXT PRIMARY KEY, reason TEXT NOT NULL, expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS sponsors(server TEXT PRIMARY KEY, logo TEXT, note TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL);`,
   );
+  install(db);
   const servers = new Map(),
     nonces = new Map(),
     rates = new Map(),
@@ -309,9 +313,17 @@ export function createMaster(options = {}) {
     maxPayload: 32768,
     perMessageDeflate: false,
   });
+  let nextPrune = 0;
   function sweep() {
     const t = now();
     for (const [id, s] of servers) if (s.expires <= t) servers.delete(id);
+    let networkGrants;
+    for (const [id, entry] of servers) {
+      if (!entry.listing.moderation) continue;
+      networkGrants ??= new Map(db.prepare("SELECT principal,scope FROM trust_roles WHERE role='server'")
+        .all().map((row) => [row.principal, row.scope]));
+      if (networkGrants.get(id) !== entry.listing.moderation.network) delete entry.listing.moderation;
+    }
     // A sponsorship taken away (or pinned to another logo) takes the logo away at once,
     // without waiting for the server's next heartbeat.
     for (const [id, s] of servers)
@@ -325,7 +337,11 @@ export function createMaster(options = {}) {
     for (const m of [nonces, tickets, rates, readiness])
       for (const [k, v] of m)
         if ((typeof v === "number" ? v : v.expires) <= t) m.delete(k);
-    db.prepare("DELETE FROM reports WHERE created < ?").run(t - 30 * 86400000);
+    if (t >= nextPrune) {
+      nextPrune = t + 10000;
+      prune(db, t);
+      db.prepare("DELETE FROM reports WHERE created < ?").run(t - 30 * 86400000);
+    }
   }
   const cleaner = setInterval(sweep, 10000);
   cleaner.unref();
@@ -357,13 +373,13 @@ export function createMaster(options = {}) {
     if (req.headers["x-bfe-notice"] !== noticeVersion)
       throw fail(428, "online notice acknowledgment required");
   }
-  function send(res, status, data) {
+  function send(res, status, data, restricted = false) {
     const body = JSON.stringify(data);
     res.writeHead(status, {
       "content-type": "application/json",
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
-      "access-control-allow-origin": "*",
+      ...(restricted ? { "cross-origin-resource-policy": "same-origin" } : { "access-control-allow-origin": "*" }),
     });
     res.end(body);
   }
@@ -385,12 +401,19 @@ export function createMaster(options = {}) {
     }
   }
   const server = http.createServer(async (req, res) => {
+    let restricted = false;
     try {
       const ip = caller(req),
         url = new URL(req.url, "http://localhost"),
         path = url.pathname;
+      restricted = path.startsWith("/v1/moderation/");
       limit(`ip:${bucketAddress(ip)}`);
       if (req.method === "OPTIONS") {
+        if (restricted) {
+          res.writeHead(204, { "cache-control": "no-store" });
+          res.end();
+          return;
+        }
         res.writeHead(204, {
           "access-control-allow-origin": "*",
           "access-control-allow-methods": "GET,POST,PUT,DELETE,OPTIONS",
@@ -400,6 +423,7 @@ export function createMaster(options = {}) {
         res.end();
         return;
       }
+      if (req.method === "GET" && dashboard(path, res)) return;
       if (req.method === "GET" && path === "/healthz")
         return send(res, 200, {
           ok: true,
@@ -411,6 +435,7 @@ export function createMaster(options = {}) {
           name: "Battlefront Eternal",
           protocol: 1,
           noticeVersion,
+          moderation: { version: 1, accountNotice, evidenceRetentionDays: 30 },
           publicKey,
           operator: options.operator ?? "Josh Lambert",
           contact:
@@ -484,23 +509,7 @@ export function createMaster(options = {}) {
       }
       if (req.method === "GET" && path === "/v1/bans") {
         consent(req);
-        if (!signingKey) throw fail(503, "ban signing unavailable");
-        const payload = {
-          issued: now(),
-          expires: now() + 300000,
-          bans: db
-            .prepare("SELECT player,reason,expires FROM bans WHERE expires > ?")
-            .all(now()),
-        };
-        return send(res, 200, {
-          payload,
-          signature: sign(
-            null,
-            Buffer.from(JSON.stringify(payload)),
-            signingKey,
-          ).toString("base64"),
-          publicKey,
-        });
+        return send(res, 200, globalBans(db, now(), signingKey, publicKey));
       }
       if (!["POST", "PUT", "DELETE"].includes(req.method))
         throw fail(404, "not found");
@@ -521,7 +530,8 @@ export function createMaster(options = {}) {
         if (logos.has(wanted.logo)) return send(res, 200, { ok: true, logo: wanted.logo });
         limit(`logo-ip:${bucketAddress(ip)}`, 6);
       }
-      const raw = await body(req, logoUpload ? Math.ceil((LOGO_MAX_BYTES * 4) / 3) + 1024 : 32768),
+      const maxSize = path === "/v1/moderation/reports" ? 40960 : 32768;
+      const raw = await body(req, logoUpload ? Math.ceil((LOGO_MAX_BYTES * 4) / 3) + 1024 : maxSize),
         auth = owner(req, raw);
       limit(`key:${auth.id}`, 120);
       let data = {};
@@ -532,6 +542,12 @@ export function createMaster(options = {}) {
       }
       if (!data || Array.isArray(data) || typeof data !== "object")
         throw fail(400, "invalid object");
+      if (req.method === "POST" && restricted) {
+        return send(res, 200, moderation({
+          db, now: now(), ip: bucketAddress(ip), path, auth, nonce: req.headers["x-bfe-nonce"],
+          limit, data, signingKey, publicKey,
+        }), true);
+      }
       if (
         (path === "/v1/servers" && req.method === "POST") ||
         (match && req.method === "PUT")
@@ -544,6 +560,8 @@ export function createMaster(options = {}) {
         ).length;
         if (perAddress >= 8) throw fail(429, "server limit for address");
         const item = listing(data, auth, ip);
+        const policy = advertised(db, auth.id, data.moderation);
+        if (policy) item.moderation = policy;
         const { endpoints, seen } = mergeEndpoints(item, servers.get(auth.id)?.seen, now());
         item.endpoints = endpoints;
         // The logo the server announces (its PNG's SHA-256): listed only for a
@@ -631,7 +649,7 @@ export function createMaster(options = {}) {
       if (!res.headersSent)
         send(res, error.status ?? 500, {
           error: error.status ? error.message : "internal error",
-        });
+        }, restricted);
       else res.destroy();
     }
   });

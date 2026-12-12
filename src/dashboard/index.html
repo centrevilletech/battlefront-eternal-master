@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Moderation · Battlefront Eternal</title>
+  <link rel="stylesheet" href="/moderation/style.css">
+  <script type="module" src="/moderation/app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="mark" aria-hidden="true">BFE</span><span>Battlefront Eternal<small>Moderation</small></span></div>
+    <div id="controls" hidden>
+      <label>Scope <select id="network"></select></label>
+      <button id="lock">Lock view</button>
+    </div>
+  </header>
+  <main>
+    <div id="status" role="status" aria-live="polite"></div>
+    <div id="start">
+      <section class="intro">
+        <p class="eyebrow">Restricted access</p>
+        <h1>Match review</h1>
+        <p>Inspect signed match clips, review player appeals and record decisions for the networks you moderate.</p>
+        <p>Checking access sends your IP address and public key to this directory. It records your moderation actions in the audit log.</p>
+        <button class="primary" id="open">Check moderator access</button>
+        <div id="registration" hidden>
+          <h2>Moderator public ID</h2>
+          <p>Give this ID to the directory operator using a trusted channel. Check access again after they approve it.</p>
+          <code id="public"></code>
+          <button id="copy">Copy public ID</button>
+        </div>
+      </section>
+      <aside class="panel">
+        <p class="eyebrow">Before you sign in</p>
+        <h2>Use a private device</h2>
+        <p>Checking access creates a signing key in this browser profile. Anyone with access to this profile can use the key. It stays here when you lock the view.</p>
+        <p>Use a separate key for moderator work. Never import, paste or send a player or server private key.</p>
+        <p>Changing devices or clearing browser data requires a new grant. Ask the host to revoke the old one.</p>
+      </aside>
+    </div>
+    <section id="workspace" hidden>
+      <div class="topline">
+        <div><p class="eyebrow" id="context"></p><h1 id="heading">Reports</h1></div>
+        <div class="actions">
+          <button id="refresh">Refresh</button>
+          <button id="new" hidden>Ban by public ID</button>
+        </div>
+      </div>
+      <nav id="tabs" aria-label="Queues"></nav>
+      <div id="layout">
+        <section aria-label="Records" id="records">
+          <div id="rows"></div>
+          <div class="pages">
+            <button id="previous">Previous</button><span id="page"></span><button id="next">Next</button>
+          </div>
+        </section>
+        <article id="detail" class="panel" tabindex="-1"></article>
+      </div>
+      <footer>Private review data · Clips and private notes expire after 30 days · <span id="actor"></span></footer>
+    </section>
+    <noscript>This tool requires JavaScript and an HTTPS connection.</noscript>
+  </main>
+  <dialog id="decision" aria-labelledby="title">
+    <form id="confirm">
+      <p id="boundary" class="eyebrow"></p>
+      <h2 id="title"></h2>
+      <p id="effect"></p>
+      <div id="fields"></div>
+      <p role="alert" id="problem"></p>
+      <div class="actions"><button type="button" id="cancel">Cancel</button><button type="submit" class="primary" id="save">Confirm</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

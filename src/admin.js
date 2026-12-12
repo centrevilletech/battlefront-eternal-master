@@ -1,6 +1,8 @@
 // Host-only moderation. This command never opens an HTTP administration port.
 import { DatabaseSync } from "node:sqlite";
 import { resolve } from "node:path";
+import { install, setRole, transaction } from "./moderation/store.js";
+import { activeFor, issue, lift } from "./moderation/policy.js";
 const db = new DatabaseSync(
   resolve(process.env.DATA_DIR ?? "data", "master.sqlite"),
 );
@@ -10,7 +12,15 @@ db.exec(
 );
 const [command, id, ...rest] = process.argv.slice(2);
 try {
-  if (command === "reports")
+  install(db);
+  if (["grant", "revoke", "enroll-server", "remove-server"].includes(command)) {
+    if (rest.length !== 1) throw Error("Expected NETWORK KEY_ID");
+    setRole(db, Date.now(), rest[0], command.endsWith("-server") ? "server" : "moderator",
+      id, command === "grant" || command === "enroll-server");
+    console.log("Role updated.");
+  } else if (command === "roles") {
+    console.log(JSON.stringify(db.prepare("SELECT * FROM trust_roles ORDER BY scope,role").all(), null, 2));
+  } else if (command === "reports")
     console.log(
       JSON.stringify(
         db
@@ -32,13 +42,18 @@ try {
       reason.length > 1000
     )
       throw Error("usage: ban KEY_ID HOURS REASON");
-    db.prepare(
-      "INSERT OR REPLACE INTO bans(player,reason,expires) VALUES(?,?,?)",
-    ).run(id, reason, Date.now() + hours * 3600000);
+    const now = Date.now();
+    transaction(db, () => {
+      for (const old of activeFor(db, now, id, "official")) lift(db, now, "host", "official", old.id, "Replaced by host");
+      issue(db, now, "host", "official", id, hours, "other", reason);
+    });
     console.log("Ban updated.");
   } else if (command === "unban") {
     if (!/^[a-f0-9]{64}$/.test(id)) throw Error("invalid player key ID");
-    db.prepare("DELETE FROM bans WHERE player=?").run(id);
+    const now = Date.now();
+    transaction(db, () => {
+      for (const old of activeFor(db, now, id, "official")) lift(db, now, "host", "official", old.id, "Removed by host");
+    });
     console.log("Ban removed.");
   } else if (command === "sponsors")
     console.log(
@@ -67,7 +82,7 @@ try {
     console.log("Sponsor removed. Its logo goes from the server's next heartbeat (within 20 seconds).");
   } else
     throw Error(
-      "Commands: reports | ban KEY_ID HOURS REASON | unban KEY_ID | sponsors | sponsor SERVER_ID [--logo SHA256] [NOTE] | unsponsor SERVER_ID",
+      "Commands: roles | grant/revoke/enroll-server/remove-server NETWORK KEY_ID | reports | ban KEY_ID HOURS REASON | unban KEY_ID | sponsors | sponsor SERVER_ID [--logo SHA256] [NOTE] | unsponsor SERVER_ID",
     );
 } finally {
   db.close();
