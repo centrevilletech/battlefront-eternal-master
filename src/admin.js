@@ -1,5 +1,6 @@
 // Host-only moderation. This command never opens an HTTP administration port.
 import { DatabaseSync } from "node:sqlite";
+import { createConnection } from "node:net";
 import { resolve } from "node:path";
 import { install, setRole, transaction } from "./moderation/store.js";
 import { activeFor, issue, lift } from "./moderation/policy.js";
@@ -80,9 +81,22 @@ try {
     if (!/^[a-f0-9]{64}$/.test(id)) throw Error("invalid server ID");
     db.prepare("DELETE FROM sponsors WHERE server=?").run(id);
     console.log("Sponsor removed. Its logo goes from the server's next heartbeat (within 20 seconds).");
+  } else if (command === "servers") {
+    // The servers listed right now with the address each one registers from, read from the
+    // running master's memory over its local socket (owner only). Nothing of it is stored.
+    const socket = process.env.ADMIN_SOCKET ?? resolve(process.env.DATA_DIR ?? "data", "admin.sock");
+    const reply = await new Promise((done, failed) => {
+      let text = "";
+      createConnection(socket)
+        .setEncoding("utf8")
+        .on("data", (part) => (text += part))
+        .on("end", () => done(text))
+        .on("error", (error) => failed(Error(`No running master answers at ${socket} (${error.code ?? error.message}).`)));
+    });
+    console.log(JSON.stringify(JSON.parse(reply), null, 2));
   } else
     throw Error(
-      "Commands: roles | grant/revoke/enroll-server/remove-server NETWORK KEY_ID | reports | ban KEY_ID HOURS REASON | unban KEY_ID | sponsors | sponsor SERVER_ID [--logo SHA256] [NOTE] | unsponsor SERVER_ID",
+      "Commands: roles | grant/revoke/enroll-server/remove-server NETWORK KEY_ID | reports | ban KEY_ID HOURS REASON | unban KEY_ID | sponsors | sponsor SERVER_ID [--logo SHA256] [NOTE] | unsponsor SERVER_ID | servers",
     );
 } finally {
   db.close();
