@@ -1,4 +1,6 @@
 import http from "node:http";
+import net from "node:net";
+import { chmodSync, unlinkSync } from "node:fs";
 import { dashboard, globalBans, moderation } from "./moderation/routes.js";
 import { install, prune } from "./moderation/store.js";
 import { advertised } from "./moderation/policy.js";
@@ -569,7 +571,15 @@ export function createMaster(options = {}) {
         const logo = typeof data.logo === "string" && /^[a-f0-9]{64}$/.test(data.logo) ? data.logo : null;
         const allowed = logoAllowed(auth.id, logo);
         if (allowed && logos.has(logo)) item.logo = logo;
-        servers.set(auth.id, { listing: item, ip, expires: now() + ttl, seen, logo: allowed ? logo : null });
+        const before = servers.get(auth.id);
+        const current = before && before.expires > now() ? before : null;
+        servers.set(auth.id, {
+          listing: item, ip, expires: now() + ttl, seen, logo: allowed ? logo : null,
+          // For the host-only operator view (src/admin.js servers), never the public list:
+          // when the server was first listed and the address of each family it heartbeats from.
+          since: current?.since ?? now(),
+          addresses: { ...current?.addresses, [ipaddr.parse(ip).kind()]: { address: ip, at: now() } },
+        });
         // Asks the server for the bytes when it may show a logo not held yet;
         // older servers ignore the key, and the listing never carries it.
         return send(res, match ? 200 : 201, allowed && !logos.has(logo) ? { ...item, logoWanted: true } : item);
@@ -762,6 +772,60 @@ export function createMaster(options = {}) {
     for (const [k, v] of routes) if (v <= now()) routes.delete(k);
   }, 30000);
   heartbeat.unref();
+  // The host-only operator view (src/admin.js servers): each listed server with the address
+  // it registers from, which the public list never shows unless the server offers it as an
+  // endpoint. It is read from memory over a local socket that only the master's own user can
+  // open (no HTTP port), and nothing of it is written down.
+  function operatorView() {
+    sweep();
+    const t = now();
+    return [...servers].map(([id, s]) => ({
+      id,
+      name: s.listing.name,
+      addresses: Object.fromEntries(
+        Object.entries(s.addresses ?? {})
+          .filter(([, a]) => t - a.at <= ttl)
+          .map(([kind, a]) => [kind, a.address]),
+      ),
+      listedSince: new Date(s.since).toISOString(),
+      lastHeartbeat: new Date(s.expires - ttl).toISOString(),
+      players: s.listing.players,
+      maxPlayers: s.listing.maxPlayers,
+      battle: s.listing.battle?.map ?? null,
+      relayPolicy: s.listing.relayPolicy,
+      endpoints: s.listing.endpoints.map((e) => `${e.address} ${e.transport}/${e.port}`),
+      signaling: sockets.has(id),
+    }));
+  }
+  let admin = null;
+  if (options.adminSocket) {
+    const path = options.adminSocket;
+    // A socket the directory cannot open is reported, never a reason to stop listing servers.
+    const report = (error) => console.error(`admin socket ${path}: ${error.message}`);
+    try {
+      unlinkSync(path);
+    } catch (error) {
+      if (error.code !== "ENOENT") report(error);
+    }
+    admin = net.createServer((connection) => {
+      connection.on("error", () => {});
+      try {
+        connection.end(JSON.stringify({ now: new Date(now()).toISOString(), servers: operatorView() }) + "\n");
+      } catch (error) {
+        connection.destroy();
+        report(error);
+      }
+    });
+    admin.on("error", report);
+    admin.listen(path, () => {
+      try {
+        chmodSync(path, 0o600);
+      } catch (error) {
+        report(error);
+      }
+    });
+    admin.unref();
+  }
   return {
     server,
     db,
@@ -773,6 +837,7 @@ export function createMaster(options = {}) {
       clearInterval(heartbeat);
       for (const ws of sockets.values()) ws.terminate();
       wss.close();
+      if (admin) await new Promise((r) => admin.close(() => r()));
       await new Promise((r) => server.close(r));
       db.close();
     },

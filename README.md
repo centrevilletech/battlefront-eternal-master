@@ -88,6 +88,15 @@ scoped ban feeds. The directory starts with no moderator or enrolled server
 grants. Only the host CLI can change those roles. Existing `node src/admin.js
 reports`, `ban KEY_ID HOURS REASON` and `unban KEY_ID` commands continue to use
 the service's `DATA_DIR`.
+
+`node src/admin.js servers` prints the servers listed right now with the
+address each one registers from (one per address family it heartbeats over),
+when it was first listed, its players, battle, endpoints and whether its
+signaling socket is open. The public list never carries an address a server did
+not offer as an endpoint, so this is how the operator sees where a player-hosted
+server runs. The command reads the running master's memory over a local socket
+(`DATA_DIR/admin.sock`, or `ADMIN_SOCKET`) that only the master's own user can
+open: there is no HTTP port for it, and nothing of it is written down.
 Back up the SQLite database with SQLite's backup API or stop the master briefly
 before copying its data volume; copying a live database without its WAL is unsafe.
 

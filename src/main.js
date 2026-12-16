@@ -17,6 +17,8 @@ const app = createMaster({
     .filter(Boolean),
   operator: process.env.OPERATOR,
   contact: process.env.CONTACT,
+  // Host-only: node src/admin.js servers reads the listed servers' addresses here.
+  adminSocket: process.env.ADMIN_SOCKET ?? resolve(data, "admin.sock"),
 });
 app.server.listen(
   Number(process.env.PORT ?? 8080),
