@@ -1,4 +1,5 @@
-FROM node:24-bookworm-slim
+# The official image through Google's Docker Hub mirror: Docker Hub at times refuses hosted runners' anonymous pulls.
+FROM mirror.gcr.io/library/node:24-bookworm-slim
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev && mkdir /data && chown node:node /data
